@@ -1,0 +1,14 @@
+# 编译产物与压缩包
+build/
+.build/
+*.zip
+
+# macOS 系统文件
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Xcode 个人用户状态
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
