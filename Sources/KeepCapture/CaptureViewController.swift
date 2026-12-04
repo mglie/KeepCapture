@@ -70,8 +70,8 @@ private final class CaptureTextView: NSTextView {
             return
         }
 
-        // 4. 普通文本，走原生粘贴逻辑
-        super.paste(sender)
+        // 4. 普通文本，强制以纯文本粘贴，避免外部富文本格式污染动态标题/正文排版
+        pasteAsPlainText(sender)
     }
 
     private static func makeAttachment(from image: NSImage, fileURL: URL?) -> NoteAttachment? {
@@ -440,6 +440,20 @@ final class CaptureViewController: NSViewController, NSTextViewDelegate, Capture
     
     private var attachedImages: [(image: NSImage, attachment: NoteAttachment)] = []
     private var isSaving = false
+    private var currentTextColor: NSColor = SettingsManager.shared.currentTheme.textColor
+
+    private let bodyFont = NSFont.systemFont(ofSize: 15, weight: .regular)
+    private let titleFont = NSFont.systemFont(ofSize: 17, weight: .semibold)
+    private lazy var titleParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacing = 4
+        return style
+    }()
+    private lazy var bodyParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacing = 0
+        return style
+    }()
 
     // MARK: - 生命周期
     override func loadView() {
@@ -650,10 +664,12 @@ final class CaptureViewController: NSViewController, NSTextViewDelegate, Capture
     }
 
     func applyTheme(_ theme: AppTheme) {
+        currentTextColor = theme.textColor
         view.layer?.backgroundColor = theme.backgroundColor.cgColor
         textView.textColor = theme.textColor
         textView.insertionPointColor = theme.textColor
         view.appearance = theme.appearance
+        updateDynamicTitleStyling()
 
         cancelButton.normalBackgroundColor = theme.cancelButtonBackgroundColor
         cancelButton.hoverBackgroundColor = theme.cancelButtonHoverBackgroundColor
@@ -698,6 +714,7 @@ final class CaptureViewController: NSViewController, NSTextViewDelegate, Capture
         rebuildAttachmentThumbnails()
         statusLabel.stringValue = ""
         setSavingState(false)
+        updateDynamicTitleStyling()
     }
 
     private func setSavingState(_ saving: Bool) {
@@ -743,6 +760,12 @@ final class CaptureViewController: NSViewController, NSTextViewDelegate, Capture
                     if case .notLoggedIn = error {
                         self.statusLabel.stringValue = ""
                         self.presentInlineLogin()
+                    } else if case .textSavedImageFailed = error {
+                        // 文字已提交到 Keep：清空文字防止重复提交，仅保留图片供用户重试
+                        self.textView.string = ""
+                        self.updateDynamicTitleStyling()
+                        self.statusLabel.stringValue = error.localizedDescription
+                        self.focusInput()
                     } else {
                         self.statusLabel.stringValue = error.localizedDescription
                         self.shakeWindow()
@@ -897,6 +920,69 @@ final class CaptureViewController: NSViewController, NSTextViewDelegate, Capture
     func textDidChange(_ notification: Notification) {
         if !statusLabel.stringValue.isEmpty {
             statusLabel.stringValue = ""
+        }
+        updateDynamicTitleStyling()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        syncTypingAttributes()
+    }
+
+    /// 动态首行标题预览：严格与 NoteContentParser 保持一致
+    /// 无换行或首行留空时保持普通正文字号；首行非空且回车换行后，首行即刻渲染为加粗标题样式；删回首行后恢复正文样式
+    private func updateDynamicTitleStyling() {
+        // 输入法组合态（如中文拼音未上屏）期间严禁修改 textStorage，避免打断候选词或光标跳动
+        guard !textView.hasMarkedText() else { return }
+        guard let textStorage = textView.textStorage else { return }
+
+        let rawText = textView.string
+        let fullLength = (rawText as NSString).length
+        let parsed = NoteContentParser.parse(rawText)
+
+        let bodyAttrs: [NSAttributedString.Key: Any] = [
+            .font: bodyFont,
+            .foregroundColor: currentTextColor,
+            .paragraphStyle: bodyParagraphStyle
+        ]
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: titleFont,
+            .foregroundColor: currentTextColor,
+            .paragraphStyle: titleParagraphStyle
+        ]
+
+        if fullLength > 0 {
+            let fullRange = NSRange(location: 0, length: fullLength)
+            textStorage.beginEditing()
+            textStorage.setAttributes(bodyAttrs, range: fullRange)
+            if let titleRange = parsed.titleUTF16Range,
+               NSMaxRange(titleRange) <= fullLength {
+                textStorage.setAttributes(titleAttrs, range: titleRange)
+            }
+            textStorage.endEditing()
+        }
+
+        syncTypingAttributes(parsed: parsed)
+    }
+
+    /// 保持输入光标处的 typingAttributes 与所在行样式同步
+    private func syncTypingAttributes(parsed: ParsedNoteContent? = nil) {
+        guard !textView.hasMarkedText() else { return }
+        let resolved = parsed ?? NoteContentParser.parse(textView.string)
+        let cursorLocation = textView.selectedRange().location
+
+        if let titleRange = resolved.titleUTF16Range,
+           cursorLocation <= NSMaxRange(titleRange) {
+            textView.typingAttributes = [
+                .font: titleFont,
+                .foregroundColor: currentTextColor,
+                .paragraphStyle: titleParagraphStyle
+            ]
+        } else {
+            textView.typingAttributes = [
+                .font: bodyFont,
+                .foregroundColor: currentTextColor,
+                .paragraphStyle: bodyParagraphStyle
+            ]
         }
     }
 

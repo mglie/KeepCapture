@@ -9,11 +9,17 @@ final class HotKeyManager {
     
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
+
+    /// 连按两次修饰键（⌘⌘ / ⌥⌥）监听器，仅在选择对应预设时启用
+    let doubleTapMonitor = DoubleTapMonitor()
     
     /// 当全局热键被触发时的回调（在主线程调用）
     var onHotKeyTriggered: (() -> Void)?
     
     private init() {
+        doubleTapMonitor.onTriggered = {
+            HotKeyManager.shared.onHotKeyTriggered?()
+        }
         // 监听快捷键修改通知，动态生效
         NotificationCenter.default.addObserver(
             self,
@@ -37,6 +43,14 @@ final class HotKeyManager {
     /// 注册指定的快捷键配置
     func register(shortcut: ShortcutConfig) {
         unregisterHotKey()
+
+        // 连按两次修饰键：走 CGEventTap 监听，不注册 Carbon 热键
+        if shortcut.isDoubleTap {
+            let modifier: DoubleTapMonitor.Modifier = (shortcut.carbonModifiers & UInt32(optionKey)) != 0 ? .option : .command
+            doubleTapMonitor.start(modifier: modifier)
+            NSLog("[HotKeyManager] 已切换为连按两次修饰键模式: %@", shortcut.displayString)
+            return
+        }
         
         var eventType = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
@@ -97,6 +111,9 @@ final class HotKeyManager {
     }
     
     func unregisterHotKey() {
+        if doubleTapMonitor.target != nil {
+            doubleTapMonitor.stop()
+        }
         if let hotKeyRef = hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
             self.hotKeyRef = nil

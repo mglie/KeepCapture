@@ -149,6 +149,25 @@ struct ShortcutConfig: Equatable {
     var carbonModifiers: UInt32
     var displayString: String
 
+    /// 哨兵 keyCode：表示“连按两次修饰键”类快捷键（carbonModifiers 指明是哪个修饰键）。
+    /// 选用超出物理键码范围的值，保证与普通组合键的持久化格式完全兼容。
+    static let doubleTapKeyCode: UInt32 = 0xFFFF
+
+    /// 是否为“连按两次修饰键”类快捷键（需走 CGEventTap，依赖输入监控权限）
+    var isDoubleTap: Bool { keyCode == Self.doubleTapKeyCode }
+
+    static let doubleTapCommand = ShortcutConfig(
+        keyCode: doubleTapKeyCode,
+        carbonModifiers: UInt32(cmdKey),
+        displayString: "⌘ ⌘ 连按两次"
+    )
+
+    static let doubleTapOption = ShortcutConfig(
+        keyCode: doubleTapKeyCode,
+        carbonModifiers: UInt32(optionKey),
+        displayString: "⌥ ⌥ 连按两次"
+    )
+
     static let defaultShortcut = ShortcutConfig(
         keyCode: UInt32(kVK_Space),
         carbonModifiers: UInt32(optionKey),
@@ -160,7 +179,9 @@ struct ShortcutConfig: Equatable {
         ShortcutConfig(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey), displayString: "⌃ Space"),
         ShortcutConfig(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(shiftKey | optionKey), displayString: "⇧ ⌥ Space"),
         ShortcutConfig(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: UInt32(optionKey), displayString: "⌥ K"),
-        ShortcutConfig(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: UInt32(cmdKey | shiftKey), displayString: "⌘ ⇧ K")
+        ShortcutConfig(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: UInt32(cmdKey | shiftKey), displayString: "⌘ ⇧ K"),
+        doubleTapCommand,
+        doubleTapOption
     ]
 }
 

@@ -8,8 +8,8 @@ final class AppleScriptKeepService: KeepServiceProtocol {
     private init() {}
     
     func saveNote(text: String, images: [NoteAttachment], completion: @escaping (Result<Void, KeepError>) -> Void) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !images.isEmpty else {
+        let parsed = NoteContentParser.parse(text)
+        guard !parsed.title.isEmpty || !parsed.body.isEmpty || !images.isEmpty else {
             completion(.failure(.emptyContent))
             return
         }
@@ -18,12 +18,13 @@ final class AppleScriptKeepService: KeepServiceProtocol {
             return
         }
 
-        // 使用 Base64 安全传输文本，彻底避免双引号、换行、中文、Emoji 或反斜杠引发的 AppleScript 语法注入问题
-        let base64String = Data(text.utf8).base64EncodedString()
+        // 使用 Base64 安全传输标题与正文，彻底避免双引号、换行、中文、Emoji 或反斜杠引发的 AppleScript 语法注入问题
+        let base64Title = Data(parsed.title.utf8).base64EncodedString()
+        let base64Body = Data(parsed.body.utf8).base64EncodedString()
 
         // 在全局后台线程执行 AppleScript，避免阻塞主线程 UI
         DispatchQueue.global(qos: .userInitiated).async {
-            let scriptSource = AppleScriptKeepService.generateChromeScript(base64Text: base64String)
+            let scriptSource = AppleScriptKeepService.generateChromeScript(base64Title: base64Title, base64Body: base64Body)
             
             var errorInfo: NSDictionary?
             guard let script = NSAppleScript(source: scriptSource) else {
@@ -107,8 +108,13 @@ final class AppleScriptKeepService: KeepServiceProtocol {
         }
     }
 
-    /// 生成用于控制 Google Chrome 的健壮 AppleScript
+    /// 兼容旧签名：仅传入正文 Base64
     static func generateChromeScript(base64Text: String) -> String {
+        return generateChromeScript(base64Title: "", base64Body: base64Text)
+    }
+
+    /// 生成用于控制 Google Chrome 的健壮 AppleScript（支持标题与正文分别注入）
+    static func generateChromeScript(base64Title: String, base64Body: String) -> String {
         return """
         -- 1. 检查 Google Chrome 是否正在运行
         if not (application "Google Chrome" is running) then
@@ -186,15 +192,26 @@ final class AppleScriptKeepService: KeepServiceProtocol {
 
         delay 0.3
 
-        -- 6. 第二步：解码 Base64 插入内容并关闭
+        -- 6. 第二步：解码 Base64 分别插入标题与正文并关闭
         set saveJS to "
         (function() {
             try {
-                var b64 = \\"\(base64Text)\\";
-                var bin = atob(b64);
-                var bytes = new Uint8Array(bin.length);
-                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-                var content = new TextDecoder().decode(bytes);
+                function decodeB64(b64) {
+                    if (!b64) return '';
+                    var bin = atob(b64);
+                    var bytes = new Uint8Array(bin.length);
+                    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                    return new TextDecoder().decode(bytes);
+                }
+                function insertText(el, val) {
+                    el.focus();
+                    var inserted = document.execCommand('insertText', false, val);
+                    if (!inserted) { el.innerText = val; }
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                var titleText = decodeB64(\\"\(base64Title)\\");
+                var bodyText = decodeB64(\\"\(base64Body)\\");
 
                 var noteBody = document.querySelector('div[contenteditable=\\\"true\\\"][role=\\\"textbox\\\"][aria-label*=\\\"记事\\\"], div[contenteditable=\\\"true\\\"][role=\\\"textbox\\\"][aria-label*=\\\"Note\\\"], div[contenteditable=\\\"true\\\"][role=\\\"textbox\\\"][aria-label*=\\\"memo\\\"]')
                     || document.querySelector('div[contenteditable=\\\"true\\\"][role=\\\"textbox\\\"]');
@@ -210,13 +227,18 @@ final class AppleScriptKeepService: KeepServiceProtocol {
                     return JSON.stringify({ success: false, error: 'NO_NOTE_BODY', message: '未找到展开的记事正文框' });
                 }
 
-                noteBody.focus();
-                var inserted = document.execCommand('insertText', false, content);
-                if (!inserted) {
-                    noteBody.innerText = content;
+                if (titleText.length > 0) {
+                    var noteTitle = document.querySelector('div[contenteditable=\\\"true\\\"][role=\\\"textbox\\\"][aria-label*=\\\"标题\\\"], div[contenteditable=\\\"true\\\"][role=\\\"textbox\\\"][aria-label*=\\\"標題\\\"], div[contenteditable=\\\"true\\\"][role=\\\"textbox\\\"][aria-label*=\\\"Title\\\"], div[contenteditable=\\\"true\\\"][role=\\\"textbox\\\"][aria-label*=\\\"title\\\"]');
+                    if (noteTitle && noteTitle !== noteBody) {
+                        insertText(noteTitle, titleText);
+                    } else {
+                        bodyText = bodyText.length > 0 ? (titleText + '\\n' + bodyText) : titleText;
+                    }
                 }
-                noteBody.dispatchEvent(new Event('input', { bubbles: true }));
-                noteBody.dispatchEvent(new Event('change', { bubbles: true }));
+
+                if (bodyText.length > 0) {
+                    insertText(noteBody, bodyText);
+                }
 
                 var buttons = Array.from(document.querySelectorAll('div[role=\\\"button\\\"]'));
                 var closeBtn = buttons.find(function(b) {

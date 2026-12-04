@@ -137,6 +137,7 @@ final class SettingsWindowController: NSWindowController {
     // 快捷键
     private let shortcutPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let recorderButton = ShortcutRecorderButton()
+    private let permissionHintButton = NSButton(title: "⚠️ 需授权「输入监控」（点击前往）", target: nil, action: nil)
 
     // 主题
     private let themeSegmented = NSSegmentedControl(labels: ["白色", "黑色", "Keep 黄色"], trackingMode: .selectOne, target: nil, action: nil)
@@ -175,6 +176,12 @@ final class SettingsWindowController: NSWindowController {
             name: NSNotification.Name("KeepLoginStateChanged"),
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDoubleTapStateChanged),
+            name: DoubleTapMonitor.stateChangedNotification,
+            object: nil
+        )
     }
 
     required init?(coder: NSCoder) {
@@ -202,6 +209,15 @@ final class SettingsWindowController: NSWindowController {
             self?.refreshShortcutUI()
         }
         container.addSubview(recorderButton)
+
+        permissionHintButton.translatesAutoresizingMaskIntoConstraints = false
+        permissionHintButton.bezelStyle = .rounded
+        permissionHintButton.contentTintColor = .systemOrange
+        permissionHintButton.target = self
+        permissionHintButton.action = #selector(handleOpenPermissionSettings)
+        permissionHintButton.toolTip = "连按两次修饰键需要全局监听键盘时序。请在「系统设置 → 隐私与安全性 → 输入监控」中勾选 Keep Capture，授权后自动生效。"
+        permissionHintButton.isHidden = true
+        container.addSubview(permissionHintButton)
 
         // 2. 浮窗主题
         let themeHeader = makeSectionHeader("浮窗主题")
@@ -313,6 +329,10 @@ final class SettingsWindowController: NSWindowController {
             recorderButton.centerYAnchor.constraint(equalTo: shortcutPopUp.centerYAnchor),
             recorderButton.leadingAnchor.constraint(equalTo: shortcutPopUp.trailingAnchor, constant: 10),
             recorderButton.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -28),
+
+            permissionHintButton.centerYAnchor.constraint(equalTo: shortcutPopUp.centerYAnchor),
+            permissionHintButton.leadingAnchor.constraint(equalTo: shortcutPopUp.trailingAnchor, constant: 10),
+            permissionHintButton.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -28),
 
             // 2. 浮窗主题
             themeHeader.topAnchor.constraint(equalTo: shortcutPopUp.bottomAnchor, constant: 24),
@@ -439,6 +459,23 @@ final class SettingsWindowController: NSWindowController {
             shortcutPopUp.selectItem(at: shortcutPopUp.numberOfItems - 1)
             recorderButton.isHidden = false
         }
+        refreshPermissionHint()
+    }
+
+    private func refreshPermissionHint() {
+        let current = SettingsManager.shared.currentShortcut
+        let monitor = HotKeyManager.shared.doubleTapMonitor
+        permissionHintButton.isHidden = !(current.isDoubleTap && !monitor.isActive && recorderButton.isHidden)
+    }
+
+    @objc private func handleDoubleTapStateChanged() {
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshPermissionHint()
+        }
+    }
+
+    @objc private func handleOpenPermissionSettings() {
+        DoubleTapMonitor.openInputMonitoringSettings()
     }
 
     private func refreshThemeUI() {
@@ -486,9 +523,11 @@ final class SettingsWindowController: NSWindowController {
             recorderButton.currentShortcut = selected
             recorderButton.isHidden = true
         } else {
+            permissionHintButton.isHidden = true
             recorderButton.isHidden = false
             recorderButton.handleClick()
         }
+        refreshPermissionHint()
     }
 
     @objc private func handleThemeChanged(_ sender: NSSegmentedControl) {

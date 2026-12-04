@@ -17,6 +17,7 @@ CLANG_MODULE_CACHE_PATH=/tmp/module-cache swiftc -O \
     Sources/KeepCapture/LoginWindowController.swift \
     Sources/KeepCapture/SettingsManager.swift \
     Sources/KeepCapture/SettingsWindowController.swift \
+    Sources/KeepCapture/DoubleTapMonitor.swift \
     Sources/KeepCapture/HotKeyManager.swift \
     Sources/KeepCapture/CapturePanel.swift \
     Sources/KeepCapture/CaptureViewController.swift \
@@ -29,8 +30,14 @@ cp Resources/Info.plist build/KeepCapture.app/Contents/
 cp Resources/keep_bulb.png build/KeepCapture.app/Contents/Resources/
 cp Resources/AppIcon.icns build/KeepCapture.app/Contents/Resources/
 
-echo "==> 正在进行本机 Ad-hoc 代码签名..."
-codesign --force --deep --sign - build/KeepCapture.app
+SIGN_IDENTITY="${SIGN_IDENTITY:-KeepCapture Local Dev}"
+if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$SIGN_IDENTITY\""; then
+    echo "==> 正在使用本机固定证书签名: $SIGN_IDENTITY ..."
+    codesign --force --deep --sign "$SIGN_IDENTITY" build/KeepCapture.app
+else
+    echo "==> 未检测到本机证书「${SIGN_IDENTITY}」，回退为临时 Ad-hoc 签名（每次重编需重新授权输入监控）..."
+    codesign --force --deep --sign - build/KeepCapture.app
+fi
 
 echo "==> 正在刷新 LaunchServices 缓存..."
 # 注册该 app 到 LaunchServices，防止 Finder 缓存旧的 minos 信息
